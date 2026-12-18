@@ -26,11 +26,18 @@ b{display:block;font-size:22px}
 button{font-size:16px;font-weight:600;border:0;border-radius:10px;padding:10px 16px;background:#f48fb8;color:#2a1a30}
 #spd{width:46px;height:46px;border-radius:50%;background:#fff;color:#111;font-size:20px;font-weight:700;display:grid;place-items:center}
 #stop{background:#1b2038;color:#fff}
+#sug{position:fixed;left:10px;right:10px;top:calc(env(safe-area-inset-top,0px) + 70px);max-height:60vh;overflow-y:auto;border-radius:14px;background:rgba(27,32,56,.97)}
+#sug:empty,body.nav #sug{display:none}
+#sug div{padding:12px 14px;border-bottom:1px solid #2f3860}
+#sug div:last-child{border:0}
+#sug strong{display:block;font-size:17px}
+#sug small{display:block;margin-top:2px;font-size:13px;color:#a9afd0}
 </style>
 </head>
 <body>
 <div id="map"></div>
 <div id="bar" class="card"><input id="q" placeholder="Où va-t-on ?" enterkeyhint="go"><button id="go">Go</button></div>
+<div id="sug"></div>
 <div id="top" class="card"><div id="ico">↑</div><div><b id="dist"></b><span id="road"></span></div></div>
 <div id="bot" class="card"><div><b id="eta"></b><span id="rest"></span></div><div id="spd">0</div><button id="stop">Arrêter</button></div>
 <script>
@@ -124,17 +131,51 @@ function stop(){
   map.getSource('route').setData({type:'FeatureCollection',features:[]});
 }
 
-$('go').onclick=async()=>{
-  const q=$('q').value.trim();
+const ALIAS=[[/^(mac ?do|mcdo|mac ?donald'?s?)/i,"McDonald's"],[/^burger ?king|^bk$/i,'Burger King']];
+let sugs=[],timer,seq=0;
+
+async function search(q){
+  const k=++seq;
+  ALIAS.forEach(([r,v])=>{if(r.test(q))q=q.replace(r,v)});
+  const bias=pos?`&lat=${pos[1]}&lon=${pos[0]}`:'';
+  const j=await(await fetch('https://photon.komoot.io/api/?lang=fr&limit=10&q='+encodeURIComponent(q)+bias)).json();
+  if(k!==seq)return;
+  sugs=j.features.map(f=>{
+    const p=f.properties,c=f.geometry.coordinates;
+    const addr=[[p.housenumber,p.street].filter(Boolean).join(' '),[p.postcode,p.city].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+    return{c,name:p.name||addr,addr:p.name?addr:'',d:pos?hav(pos,c):0};
+  });
+  if(pos&&sugs.length&&sugs.filter(s=>s.name===sugs[0].name).length>=3)sugs.sort((a,b)=>a.d-b.d);
+  sugs=sugs.slice(0,6);
+  $('sug').innerHTML='';
+  sugs.forEach(s=>{
+    const e=document.createElement('div'),t=document.createElement('strong'),m=document.createElement('small');
+    t.textContent=s.name;
+    m.textContent=[s.addr,pos?fmt(s.d):''].filter(Boolean).join(' · ');
+    e.append(t,m);e.onclick=()=>pick(s);$('sug').append(e);
+  });
+}
+
+function pick(s){
   if(!pos)return alert('Position GPS pas encore trouvée, autorise la localisation.');
-  if(!q)return;
   try{speechSynthesis.speak(new SpeechSynthesisUtterance(''))}catch(e){}
   try{navigator.wakeLock.request('screen')}catch(e){}
-  try{
-    const r=await(await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=fr&q='+encodeURIComponent(q))).json();
-    if(!r[0])return alert('Adresse introuvable');
-    dest=[+r[0].lon,+r[0].lat];plan();
-  }catch(e){alert('Recherche impossible : '+e.message)}
+  $('q').value=s.name;$('q').blur();$('sug').innerHTML='';
+  dest=s.c;plan();
+}
+
+$('q').oninput=()=>{
+  clearTimeout(timer);
+  const q=$('q').value.trim();
+  if(q.length<3){$('sug').innerHTML='';sugs=[];return}
+  timer=setTimeout(()=>search(q).catch(()=>{}),350);
+};
+
+$('go').onclick=async()=>{
+  const q=$('q').value.trim();
+  if(!q)return;
+  try{if(!sugs.length)await search(q)}catch(e){return alert('Recherche impossible : '+e.message)}
+  if(sugs[0])pick(sugs[0]);else alert('Aucun résultat');
 };
 $('q').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
 $('stop').onclick=stop;
