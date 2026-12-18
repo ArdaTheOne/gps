@@ -143,7 +143,7 @@ function update(){
 }
 
 function stop(){
-  nav=false;route=null;
+  nav=false;route=null;pin.remove();
   document.body.classList.remove('nav');
   map.getSource('route').setData({type:'FeatureCollection',features:[]});
 }
@@ -230,13 +230,31 @@ $('mute').onclick=()=>{mute=!mute;$('mute').textContent=mute?'🔇':'🔊';if(mu
 $('theme').textContent=night?'☾':'☀';
 $('theme').onclick=()=>{night=!night;$('theme').textContent=night?'☾':'☀';map.setStyle('https://tiles.openfreemap.org/styles/liberty');map.once('style.load',addRoute)};
 $('simb').onclick=()=>{sim=!sim;tog('simb',sim);if(sim)alert('Simulation : touche la carte pour te placer, choisis une destination, et la voiture avance toute seule.')};
-map.on('click',e=>{if(sim&&!nav)onPos({sim:1,coords:{longitude:e.lngLat.lng,latitude:e.lngLat.lat,heading:heading,speed:0}})});
+map.on('click',e=>{if(Date.now()-lpAt<2000)return;if(sim&&!nav)onPos({sim:1,coords:{longitude:e.lngLat.lng,latitude:e.lngLat.lat,heading:heading,speed:0}})});
 setInterval(()=>{
   if(!sim||!nav||!pos0)return;
   const cs=route.geometry.coordinates,prev=pos0;let rest=14;
   while(rest>0&&simI<cs.length-1){const b=cs[simI+1],d=hav(pos0,b);if(d>rest){const f=rest/d;pos0=[pos0[0]+(b[0]-pos0[0])*f,pos0[1]+(b[1]-pos0[1])*f];rest=0}else{pos0=b;rest-=d;simI++}}
   onPos({sim:1,coords:{longitude:pos0[0],latitude:pos0[1],heading:brg(prev,pos0),speed:14}});
 },1000);
+
+const pin=new maplibregl.Marker({color:'#f48fb8'});
+let lpT=null,lpP=null,lpAt=0,lpBusy=false;
+function longPress(ll){
+  if(lpBusy)return;
+  lpBusy=true;lpAt=Date.now();
+  pin.setLngLat(ll).addTo(map);
+  setTimeout(()=>{
+    if(confirm('Choisir ce point sur la carte ?'))pick({name:'Point sur la carte',c:[ll.lng,ll.lat]});
+    else pin.remove();
+    lpBusy=false;lpAt=Date.now();
+  },100);
+}
+const lpCancel=()=>clearTimeout(lpT);
+map.on('touchstart',e=>{lpCancel();if(e.points.length>1)return;lpP=e.point;lpT=setTimeout(()=>longPress(e.lngLat),650)});
+map.on('touchmove',e=>{if(lpP&&e.point.dist(lpP)>10)lpCancel()});
+['touchend','touchcancel','dragstart','zoomstart','rotatestart'].forEach(ev=>map.on(ev,lpCancel));
+map.on('contextmenu',e=>longPress(e.lngLat));
 
 const parseMax=v=>({'FR:urban':50,'FR:rural':80,'FR:motorway':130}[v]||(/^\d+$/.test(v)?+v:0));
 async function getLimit(){
