@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="GPS">
+<title>GPS</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#141a30;color:#fff;font-family:-apple-system,system-ui,sans-serif}
+#map{position:fixed;inset:0}
+.card{position:fixed;left:10px;right:10px;display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:14px;background:rgba(74,70,96,.94)}
+#top,#bar{top:calc(env(safe-area-inset-top,0px) + 10px)}
+#bot{bottom:calc(env(safe-area-inset-bottom,0px) + 22px);justify-content:space-between}
+#top,#bot{display:none}
+body.nav #top,body.nav #bot{display:flex}
+body.nav #bar{display:none}
+#ico{width:46px;height:46px;border-radius:10px;background:#f48fb8;color:#2a1a30;font-size:30px;font-weight:700;display:grid;place-items:center}
+b{display:block;font-size:22px}
+.card span{font-size:14px;color:#d8d4e6}
+#q{flex:1;min-width:0;font-size:17px;padding:10px 12px;border:0;border-radius:10px;background:#1b2038;color:#fff}
+button{font-size:16px;font-weight:600;border:0;border-radius:10px;padding:10px 16px;background:#f48fb8;color:#2a1a30}
+#spd{width:46px;height:46px;border-radius:50%;background:#fff;color:#111;font-size:20px;font-weight:700;display:grid;place-items:center}
+#stop{background:#1b2038;color:#fff}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="bar" class="card"><input id="q" placeholder="Où va-t-on ?" enterkeyhint="go"><button id="go">Go</button></div>
+<div id="top" class="card"><div id="ico">↑</div><div><b id="dist"></b><span id="road"></span></div></div>
+<div id="bot" class="card"><div><b id="eta"></b><span id="rest"></span></div><div id="spd">0</div><button id="stop">Arrêter</button></div>
+<script>
+const $=id=>document.getElementById(id),R=Math.PI/180;
+const hav=(a,b)=>{const x=Math.sin((b[1]-a[1])*R/2)**2+Math.cos(a[1]*R)*Math.cos(b[1]*R)*Math.sin((b[0]-a[0])*R/2)**2;return 12742000*Math.asin(Math.sqrt(x))};
+const brg=(a,b)=>{const dl=(b[0]-a[0])*R,y=Math.sin(dl)*Math.cos(b[1]*R),x=Math.cos(a[1]*R)*Math.sin(b[1]*R)-Math.sin(a[1]*R)*Math.cos(b[1]*R)*Math.cos(dl);return(Math.atan2(y,x)/R+360)%360};
+const MOD={left:'Tourne à gauche',right:'Tourne à droite','slight left':'Serre légèrement à gauche','slight right':'Serre légèrement à droite','sharp left':'Tourne franchement à gauche','sharp right':'Tourne franchement à droite',straight:'Continue tout droit',uturn:'Fais demi-tour'};
+const ICO={left:'↰',right:'↱','slight left':'↖','slight right':'↗','sharp left':'↲','sharp right':'↳',straight:'↑',uturn:'↶'};
+const rb=m=>/roundabout|rotary/.test(m.type);
+const txt=m=>m.type==='arrive'?'Tu arrives à destination':rb(m)?'Prends le rond-point':(MOD[m.modifier]||'Continue');
+const ico=m=>m.type==='arrive'?'⚑':rb(m)?'⟳':(ICO[m.modifier]||'↑');
+const fmt=d=>d<1000?Math.max(10,Math.round(d/10)*10)+' m':(d/1000).toFixed(1).replace('.',',')+' km';
+const say=t=>{try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='fr-FR';speechSynthesis.speak(u)}catch(e){}};
+
+let pos=null,heading=0,route=null,steps=[],idx=0,dest=null,nav=false,said={},lastRe=0;
+const arrow=document.createElement('div');
+arrow.innerHTML='<svg viewBox="0 0 40 40" width="44" height="44"><polygon points="20,3 35,35 20,27 5,35" fill="#fff" stroke="#f48fb8" stroke-width="3" stroke-linejoin="round"/></svg>';
+const me=new maplibregl.Marker({element:arrow,rotationAlignment:'map',pitchAlignment:'map'});
+const map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[2.5,46.6],zoom:5,pitch:60});
+
+function nightStyle(){
+  map.getStyle().layers.forEach(l=>{
+    const id=l.id,t=l.type;
+    try{
+      if(t==='background')map.setPaintProperty(id,'background-color','#252d4a');
+      else if(t==='fill')map.setPaintProperty(id,'fill-color',/water/.test(id)?'#1b2a5c':/park|wood|grass|forest|landcover/.test(id)?'#2b4f45':'#2c3556');
+      else if(t==='fill-extrusion')map.setPaintProperty(id,'fill-extrusion-color','#7280bc');
+      else if(t==='line')map.setPaintProperty(id,'line-color',/water/.test(id)?'#1b2a5c':/casing|outline/.test(id)?'#2f3860':'#58639a');
+      else if(t==='symbol'){map.setPaintProperty(id,'text-color','#e8ebff');map.setPaintProperty(id,'text-halo-color','#1b2038')}
+    }catch(e){}
+  });
+}
+
+map.on('load',()=>{
+  nightStyle();
+  map.addSource('route',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+  const lay={'line-cap':'round','line-join':'round'};
+  map.addLayer({id:'rc',type:'line',source:'route',layout:lay,paint:{'line-color':'#fbd3e3','line-width':13}});
+  map.addLayer({id:'rl',type:'line',source:'route',layout:lay,paint:{'line-color':'#f48fb8','line-width':8}});
+  navigator.geolocation.watchPosition(onPos,e=>alert('GPS indisponible : '+e.message),{enableHighAccuracy:true,maximumAge:1000});
+});
+
+function onPos(p){
+  const c=p.coords,n=[c.longitude,c.latitude];
+  if(c.heading!=null&&!isNaN(c.heading)&&(c.speed||0)>1.5)heading=c.heading;
+  else if(pos&&hav(pos,n)>8)heading=brg(pos,n);
+  pos=n;
+  $('spd').textContent=Math.round((c.speed||0)*3.6);
+  me.setLngLat(n).setRotation(heading).addTo(map);
+  map.easeTo({center:n,bearing:heading,pitch:62,zoom:17.5,padding:{top:innerHeight*0.4},duration:900,easing:t=>t});
+  if(nav)update();
+}
+
+async function plan(){
+  try{
+    const u=`https://router.project-osrm.org/route/v1/driving/${pos[0]},${pos[1]};${dest[0]},${dest[1]}?overview=full&geometries=geojson&steps=true`;
+    const j=await(await fetch(u)).json();
+    if(!j.routes||!j.routes.length)return alert('Aucun itinéraire trouvé');
+    route=j.routes[0];steps=route.legs[0].steps;idx=0;said={};nav=true;
+    map.getSource('route').setData({type:'Feature',geometry:route.geometry});
+    document.body.classList.add('nav');update();
+  }catch(e){alert('Calcul d\'itinéraire impossible : '+e.message)}
+}
+
+function update(){
+  let m=1e9;
+  for(const c of route.geometry.coordinates){const d=hav(pos,c);if(d<m)m=d}
+  if(m>80&&Date.now()-lastRe>15000){lastRe=Date.now();plan();return}
+  const nx=steps[idx+1];
+  if(!nx)return stop();
+  const d=hav(pos,nx.maneuver.location);
+  if(d<25){
+    if(nx.maneuver.type==='arrive'){say('Tu es arrivé');return stop()}
+    idx++;said={};return update();
+  }
+  const t=txt(nx.maneuver);
+  if(d<350&&!said.a){said.a=1;say('Dans '+fmt(d).replace(' m',' mètres').replace(' km',' kilomètres')+', '+t)}
+  if(d<60&&!said.b){said.b=1;say(t)}
+  const rem=d+steps.slice(idx+1).reduce((s,x)=>s+x.distance,0);
+  const sec=route.duration*rem/route.distance;
+  $('ico').textContent=ico(nx.maneuver);
+  $('dist').textContent=fmt(d);
+  $('road').textContent=nx.name||t;
+  $('eta').textContent=new Date(Date.now()+sec*1000).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})+' arrivée';
+  $('rest').textContent=Math.max(1,Math.round(sec/60))+' min · '+fmt(rem);
+}
+
+function stop(){
+  nav=false;route=null;
+  document.body.classList.remove('nav');
+  map.getSource('route').setData({type:'FeatureCollection',features:[]});
+}
+
+$('go').onclick=async()=>{
+  const q=$('q').value.trim();
+  if(!pos)return alert('Position GPS pas encore trouvée, autorise la localisation.');
+  if(!q)return;
+  try{speechSynthesis.speak(new SpeechSynthesisUtterance(''))}catch(e){}
+  try{navigator.wakeLock.request('screen')}catch(e){}
+  try{
+    const r=await(await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=fr&q='+encodeURIComponent(q))).json();
+    if(!r[0])return alert('Adresse introuvable');
+    dest=[+r[0].lon,+r[0].lat];plan();
+  }catch(e){alert('Recherche impossible : '+e.message)}
+};
+$('q').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
+$('stop').onclick=stop;
+</script>
+</body>
+</html>
