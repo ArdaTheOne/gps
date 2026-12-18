@@ -30,6 +30,11 @@ button{font-size:16px;font-weight:600;border:0;border-radius:10px;padding:10px 1
 #lim{display:none;flex:none;width:46px;height:46px;border-radius:50%;background:#fff;color:#111;border:5px solid #c0392b;font-size:18px;font-weight:700;place-items:center}
 #spd{flex:none}
 #spd.over{background:#c0392b;color:#fff}
+#vox{display:none;flex-wrap:wrap;top:calc(env(safe-area-inset-top,0px) + 130px)}
+#vox.show{display:flex}
+#vox select{min-width:0;font-size:16px;padding:10px;border:0;border-radius:10px;background:#1b2038;color:#fff}
+#vsel{flex:1 1 100%}
+#vrate,#vstyle{flex:1}
 #tools{position:fixed;right:10px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:10px}
 #tools button{width:44px;height:44px;padding:0;border-radius:50%;background:rgba(74,70,96,.94);color:#fff;font-size:20px}
 #tools button.on{background:#f48fb8;color:#2a1a30}
@@ -46,7 +51,8 @@ button{font-size:16px;font-weight:600;border:0;border-radius:10px;padding:10px 1
 <body>
 <div id="map"></div>
 <div id="bar" class="card"><input id="q" placeholder="Où va-t-on ?" enterkeyhint="go"><button id="go">Go</button></div>
-<div id="tools"><button id="mute">🔊</button><button id="rec">◎</button><button id="theme">☾</button><button id="simb">🧪</button></div>
+<div id="tools"><button id="mute">🔊</button><button id="rec">◎</button><button id="theme">☾</button><button id="simb">🧪</button><button id="voxb">🗣</button></div>
+<div id="vox" class="card"><select id="vsel"></select><select id="vstyle"><option value="">Normal</option><option value="quebec">Québécois 🍁</option><option value="us">Américain 🤠</option><option value="mars">Marseillais</option></select><select id="vrate"><option value="0.9">Lent</option><option value="1">Normal</option><option value="1.15">Rapide</option></select><button id="vtest">Tester</button><button id="vx">✕</button></div>
 <div id="sug"></div>
 <div id="top" class="card"><div id="ico">↑</div><div><b id="dist"></b><span id="road"></span></div></div>
 <div id="bot" class="card"><div><b id="eta"></b><span id="rest"></span></div><div id="lim"></div><div id="spd">0</div><button id="stop">✕</button></div>
@@ -60,7 +66,7 @@ const rb=m=>/roundabout|rotary/.test(m.type);
 const txt=m=>m.type==='arrive'?'Tu arrives à destination':rb(m)?(m.exit?'Au rond-point, prends la '+m.exit+(m.exit===1?'re':'e')+' sortie':'Prends le rond-point'):(MOD[m.modifier]||'Continue');
 const ico=m=>m.type==='arrive'?'⚑':rb(m)?'⟳':(ICO[m.modifier]||'↑');
 const fmt=d=>d<1000?Math.max(10,Math.round(d/10)*10)+' m':(d/1000).toFixed(1).replace('.',',')+' km';
-const say=t=>{if(mute)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='fr-FR';speechSynthesis.speak(u)}catch(e){}};
+const say=t=>{if(mute)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='fr-FR';const v=speechSynthesis.getVoices().find(x=>x.voiceURI===voiceURI);if(v){u.voice=v;u.lang=v.lang}u.rate=rate;speechSynthesis.speak(u)}catch(e){}};
 
 let pos=null,heading=0,route=null,steps=[],idx=0,dest=null,nav=false,said={},lastRe=0;
 const arrow=document.createElement('div');
@@ -131,8 +137,9 @@ function update(){
     idx++;said={};return update();
   }
   const t=txt(nx.maneuver);
-  if(d<350&&!said.a){said.a=1;say('Dans '+fmt(d).replace(' m',' mètres').replace(' km',' kilomètres')+', '+t)}
-  if(d<60&&!said.b){said.b=1;say(t)}
+  const t2=fun(nx.maneuver,t);
+  if(d<350&&!said.a){said.a=1;say(lead(d)+t2)}
+  if(d<60&&!said.b){said.b=1;say(t2)}
   const rem=d+steps.slice(idx+1).reduce((s,x)=>s+x.distance,0);
   const sec=route.duration*rem/route.distance;
   $('ico').textContent=ico(nx.maneuver);
@@ -228,7 +235,7 @@ map.on('dragstart',()=>{follow=false;tog('rec',true)});
 $('rec').onclick=()=>{follow=true;tog('rec',false);cam()};
 $('mute').onclick=()=>{mute=!mute;$('mute').textContent=mute?'🔇':'🔊';if(mute)try{speechSynthesis.cancel()}catch(e){}};
 $('theme').textContent=night?'☾':'☀';
-$('theme').onclick=()=>{night=!night;$('theme').textContent=night?'☾':'☀';map.setStyle('https://tiles.openfreemap.org/styles/liberty');map.once('style.load',addRoute)};
+$('theme').onclick=()=>{night=!night;$('theme').textContent=night?'☾':'☀';map.once('style.load',addRoute);map.setStyle('https://tiles.openfreemap.org/styles/liberty',{diff:false})};
 $('simb').onclick=()=>{sim=!sim;tog('simb',sim);if(sim)alert('Simulation : touche la carte pour te placer, choisis une destination, et la voiture avance toute seule.')};
 map.on('click',e=>{if(Date.now()-lpAt<2000)return;if(sim&&!nav)onPos({sim:1,coords:{longitude:e.lngLat.lng,latitude:e.lngLat.lat,heading:heading,speed:0}})});
 setInterval(()=>{
@@ -255,6 +262,53 @@ map.on('touchstart',e=>{lpCancel();if(e.points.length>1)return;lpP=e.point;lpT=s
 map.on('touchmove',e=>{if(lpP&&e.point.dist(lpP)>10)lpCancel()});
 ['touchend','touchcancel','dragstart','zoomstart','rotatestart'].forEach(ev=>map.on(ev,lpCancel));
 map.on('contextmenu',e=>longPress(e.lngLat));
+
+const FUN={
+  quebec:{left:['Calisse, tourne à gauche!','À gauche, tabarnak!','Prends à gauche, ostie, c\'est pas compliqué!'],right:['Calisse, tourne à droite!','À droite, tabarnak!','Prends à droite, ostie, c\'est pas compliqué!'],straight:['Continue tout droit, calisse!','Tout droit, mon homme, tabarnak!'],uturn:['Fais un demi-tour, ostie de fou!'],round:'Au rond-point, prends la {o}, tabarnak!',arrive:['Tu es arrivé, enfin, tabarnak!']},
+  us:{left:['Tourne à gauche, my G!','À gauche, brother!','Prends à gauche, bro, easy!'],right:['Tourne à droite, my G!','À droite, brother!','Prends à droite, bro, easy!'],straight:['Continue tout droit, brother!','Tout droit, my G, tu gères!'],uturn:['Fais demi-tour, my G!','Demi-tour, bro, no stress!'],round:'Au rond-point, prends la {o}, my G!',arrive:['Tu es arrivé, my G, on l\'a fait!','Destination atteinte, brother!']},
+  mars:{left:['Té, tourne à gauche, peuchère!','À gauche, fada, vas-y!'],right:['Té, tourne à droite, peuchère!','À droite, bonne mère!'],straight:['Continue tout droit, ça va le faire, peuchère!','Tout droit, pas de souci, fada!'],uturn:['Fais demi-tour, peuchère, tu t\'es trompé!'],round:'Au rond-point, prends la {o}, bonne mère!',arrive:['Voilà, tu es arrivé, té!']}
+};
+let vstyle=LS.get('style','');
+const EN={left:'Turn left',right:'Turn right','slight left':'Bear left','slight right':'Bear right','sharp left':'Sharp left','sharp right':'Sharp right',straight:'Continue straight',uturn:'Make a U-turn'};
+const txtEn=m=>m.type==='arrive'?'You arrive':rb(m)?'Take the roundabout':(EN[m.modifier]||'Continue');
+const lead=d=>'Dans '+fmt(d).replace(' m',' mètres').replace(' km',' kilomètres')+', ';
+const pick1=a=>a[Math.floor(Math.random()*a.length)];
+function fun(m,t){
+  const F=FUN[vstyle];if(!F)return t;
+  if(m.type==='arrive')return pick1(F.arrive);
+  if(rb(m)){
+    const e=m.exit;
+    const o=e?e+(e===1?'re':'e')+' sortie':'bonne sortie';
+    return F.round.replace('{o}',o);
+  }
+  const md=m.modifier||'';
+  return pick1(F[/left/.test(md)?'left':/right/.test(md)?'right':md==='uturn'?'uturn':'straight']);
+}
+$('vstyle').value=vstyle;
+$('vstyle').onchange=()=>{
+  vstyle=$('vstyle').value;LS.set('style',vstyle);
+  const L={quebec:'fr-CA',us:'en-US'}[vstyle];
+  const v=L&&speechSynthesis.getVoices().find(x=>x.lang.replace('_','-')===L);
+  if(v){voiceURI=v.voiceURI;LS.set('voice',voiceURI);$('vsel').value=voiceURI}
+  testVoice();
+};
+
+let voiceURI=LS.get('voice',''),rate=LS.get('rate',1);
+function fillVoices(){
+  const vs=speechSynthesis.getVoices().slice().sort((a,b)=>(b.lang.startsWith('fr')-a.lang.startsWith('fr'))||a.lang.localeCompare(b.lang)||a.name.localeCompare(b.name));
+  const s=$('vsel');s.innerHTML='';
+  const d=document.createElement('option');d.value='';d.textContent='Voix par défaut';s.append(d);
+  vs.forEach(v=>{const o=document.createElement('option');o.value=v.voiceURI;o.textContent=v.name+' ('+v.lang+')';s.append(o)});
+  s.value=voiceURI;
+}
+try{speechSynthesis.onvoiceschanged=fillVoices;fillVoices()}catch(e){}
+$('vrate').value=String(rate);
+const testVoice=()=>{const m=mute;mute=false;say(lead(200)+fun({type:'turn',modifier:'right'},'tourne à droite'));mute=m};
+$('vsel').onchange=()=>{voiceURI=$('vsel').value;LS.set('voice',voiceURI);testVoice()};
+$('vrate').onchange=()=>{rate=+$('vrate').value;LS.set('rate',rate);testVoice()};
+$('vtest').onclick=testVoice;
+$('voxb').onclick=()=>$('vox').classList.toggle('show');
+$('vx').onclick=()=>$('vox').classList.remove('show');
 
 const parseMax=v=>({'FR:urban':50,'FR:rural':80,'FR:motorway':130}[v]||(/^\d+$/.test(v)?+v:0));
 async function getLimit(){
