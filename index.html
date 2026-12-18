@@ -25,7 +25,12 @@ b{display:block;font-size:22px}
 #q{flex:1;min-width:0;font-size:17px;padding:10px 12px;border:0;border-radius:10px;background:#1b2038;color:#fff}
 button{font-size:16px;font-weight:600;border:0;border-radius:10px;padding:10px 16px;background:#f48fb8;color:#2a1a30}
 #spd{width:46px;height:46px;border-radius:50%;background:#fff;color:#111;font-size:20px;font-weight:700;display:grid;place-items:center}
-#stop{background:#1b2038;color:#fff}
+#stop{background:#1b2038;color:#fff;padding:10px 14px}
+#lim{display:none;flex:none;width:46px;height:46px;border-radius:50%;background:#fff;color:#111;border:5px solid #c0392b;font-size:18px;font-weight:700;place-items:center}
+#spd{flex:none}
+#spd.over{background:#c0392b;color:#fff}
+#sug div{position:relative}
+.ed{position:absolute;right:14px;top:14px;font-size:13px;color:#f48fb8}
 #sug{position:fixed;left:10px;right:10px;top:calc(env(safe-area-inset-top,0px) + 70px);max-height:60vh;overflow-y:auto;border-radius:14px;background:rgba(27,32,56,.97)}
 #sug:empty,body.nav #sug{display:none}
 #sug div{padding:12px 14px;border-bottom:1px solid #2f3860}
@@ -39,7 +44,7 @@ button{font-size:16px;font-weight:600;border:0;border-radius:10px;padding:10px 1
 <div id="bar" class="card"><input id="q" placeholder="Où va-t-on ?" enterkeyhint="go"><button id="go">Go</button></div>
 <div id="sug"></div>
 <div id="top" class="card"><div id="ico">↑</div><div><b id="dist"></b><span id="road"></span></div></div>
-<div id="bot" class="card"><div><b id="eta"></b><span id="rest"></span></div><div id="spd">0</div><button id="stop">Arrêter</button></div>
+<div id="bot" class="card"><div><b id="eta"></b><span id="rest"></span></div><div id="lim"></div><div id="spd">0</div><button id="stop">✕</button></div>
 <script>
 const $=id=>document.getElementById(id),R=Math.PI/180;
 const hav=(a,b)=>{const x=Math.sin((b[1]-a[1])*R/2)**2+Math.cos(a[1]*R)*Math.cos(b[1]*R)*Math.sin((b[0]-a[0])*R/2)**2;return 12742000*Math.asin(Math.sqrt(x))};
@@ -85,7 +90,9 @@ function onPos(p){
   if(c.heading!=null&&!isNaN(c.heading)&&(c.speed||0)>1.5)heading=c.heading;
   else if(pos&&hav(pos,n)>8)heading=brg(pos,n);
   pos=n;
-  $('spd').textContent=Math.round((c.speed||0)*3.6);
+  kmh=Math.round((c.speed||0)*3.6);
+  $('spd').textContent=kmh;
+  if(nav){getLimit();showLim()}
   me.setLngLat(n).setRotation(heading).addTo(map);
   map.easeTo({center:n,bearing:heading,pitch:62,zoom:17.5,padding:{top:innerHeight*0.4},duration:900,easing:t=>t});
   if(nav)update();
@@ -157,7 +164,9 @@ async function search(q){
 }
 
 function pick(s){
+  if(setting){favs[setting]={name:s.name,c:s.c};LS.set('favs',favs);setting=null;$('q').placeholder='Où va-t-on ?';$('q').value='';$('sug').innerHTML='';$('q').blur();return}
   if(!pos)return alert('Position GPS pas encore trouvée, autorise la localisation.');
+  recents=[{name:s.name,c:s.c},...recents.filter(r=>r.name!==s.name)].slice(0,5);LS.set('recents',recents);
   try{speechSynthesis.speak(new SpeechSynthesisUtterance(''))}catch(e){}
   try{navigator.wakeLock.request('screen')}catch(e){}
   $('q').value=s.name;$('q').blur();$('sug').innerHTML='';
@@ -167,7 +176,7 @@ function pick(s){
 $('q').oninput=()=>{
   clearTimeout(timer);
   const q=$('q').value.trim();
-  if(q.length<3){$('sug').innerHTML='';sugs=[];return}
+  if(q.length<3){sugs=[];if(!q&&!setting)showFavs();else $('sug').innerHTML='';return}
   timer=setTimeout(()=>search(q).catch(()=>{}),350);
 };
 
@@ -179,6 +188,48 @@ $('go').onclick=async()=>{
 };
 $('q').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
 $('stop').onclick=stop;
+
+const LS={get(k,d){try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+let favs=LS.get('favs',{}),recents=LS.get('recents',[]),setting=null,lim=0,kmh=0,limAt=null,limBusy=false;
+
+function row(title,sub,fn){
+  const e=document.createElement('div'),t=document.createElement('strong'),m=document.createElement('small');
+  t.textContent=title;m.textContent=sub;e.append(t,m);e.onclick=fn;$('sug').append(e);return e;
+}
+function define(k,l){
+  setting=k;$('sug').innerHTML='';$('q').value='';$('q').placeholder='Adresse : '+l;$('q').focus();
+}
+function showFavs(){
+  $('sug').innerHTML='';
+  [['home','🏠','Domicile'],['work','💼','Travail']].forEach(([k,i,l])=>{
+    const f=favs[k];
+    const e=row(i+' '+l,f?f.name:'Touche pour définir',()=>f?pick(f):define(k,l));
+    if(f){const ed=document.createElement('span');ed.className='ed';ed.textContent='Modifier';ed.onclick=ev=>{ev.stopPropagation();define(k,l)};e.append(ed)}
+  });
+  recents.forEach(s=>row('🕘 '+s.name,'',()=>pick(s)));
+}
+$('q').onfocus=()=>{if(!$('q').value&&!setting)showFavs()};
+$('q').onblur=()=>{if(!$('q').value&&setting){setting=null;$('q').placeholder='Où va-t-on ?'}};
+
+const parseMax=v=>({'FR:urban':50,'FR:rural':80,'FR:motorway':130}[v]||(/^\d+$/.test(v)?+v:0));
+async function getLimit(){
+  if(limBusy||!pos||(limAt&&hav(limAt,pos)<80))return;
+  limBusy=true;limAt=pos;
+  try{
+    const q=`[out:json][timeout:8];way(around:20,${pos[1]},${pos[0]})[highway][maxspeed];out geom;`;
+    const j=await(await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(q))).json();
+    let best=null,bd=1e9;
+    j.elements.forEach(w=>{const d=Math.min(...w.geometry.map(g=>hav(pos,[g.lon,g.lat])));if(d<bd){bd=d;best=w}});
+    lim=best?parseMax(best.tags.maxspeed):0;
+    showLim();
+  }catch(e){}
+  limBusy=false;
+}
+function showLim(){
+  const L=$('lim');
+  L.textContent=lim||'';L.style.display=lim?'grid':'none';
+  $('spd').classList.toggle('over',!!lim&&kmh>lim+2);
+}
 </script>
 </body>
 </html>
