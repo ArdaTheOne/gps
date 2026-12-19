@@ -37,6 +37,13 @@ button{font-size:16px;font-weight:600;border:0;border-radius:10px;padding:10px 1
 #vrate,#vstyle{flex:1}
 #street{display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 24px);max-width:80%;padding:6px 14px;border-radius:14px;background:rgba(74,70,96,.94);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.nav #street{bottom:calc(env(safe-area-inset-bottom,0px) + 94px)}
+#themes{display:none;position:fixed;inset:0;z-index:10;background:#141a30;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px}
+#themes.show{display:flex}
+#themes h2{margin:0;font-size:24px}
+#themes p{margin:0;color:#a9afd0;font-size:14px}
+#tgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;width:100%;max-width:420px}
+#tgrid button{height:92px;border-radius:14px;color:#fff;font-size:18px;text-shadow:0 1px 5px #000;border:3px solid transparent}
+#tgrid button.sel{border-color:#fff}
 #tools{position:fixed;right:10px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:10px}
 #tools button{width:44px;height:44px;padding:0;border-radius:50%;background:rgba(74,70,96,.94);color:#fff;font-size:20px}
 #tools button.on{background:#f48fb8;color:#2a1a30}
@@ -53,7 +60,8 @@ body.nav #street{bottom:calc(env(safe-area-inset-bottom,0px) + 94px)}
 <body>
 <div id="map"></div>
 <div id="bar" class="card"><input id="q" placeholder="Où va-t-on ?" enterkeyhint="go"><button id="go">Go</button></div>
-<div id="tools"><button id="mute">🔊</button><button id="rec">◎</button><button id="theme">☾</button><button id="simb">🧪</button><button id="voxb">🗣</button></div>
+<div id="tools"><button id="mute">🔊</button><button id="rec">◎</button><button id="theme">☾</button><button id="simb">🧪</button><button id="voxb">🗣</button><button id="themeb">🎨</button></div>
+<div id="themes"><h2>Choisis ta carte</h2><p>Des styles inspirés des jeux</p><div id="tgrid"></div></div>
 <div id="vox" class="card"><select id="vsel"></select><select id="vstyle"><option value="">Normal</option><option value="quebec">Québécois 🍁</option><option value="us">Américain 🤠</option><option value="mars">Marseillais</option></select><select id="vrate"><option value="0.9">Lent</option><option value="1">Normal</option><option value="1.15">Rapide</option></select><button id="vtest">Tester</button><button id="vx">✕</button></div>
 <div id="street"></div>
 <div id="sug"></div>
@@ -99,14 +107,14 @@ function isNight(lat=48.85,lon=2.35){
 }
 let night=isNight();
 function addRoute(){
-  if(night)nightStyle();
+  if(theme!=='gta6')paint(THEMES[theme]);else if(night)nightStyle();else paint(THEMES.gta6);
   map.addSource('route',{type:'geojson',data:route?{type:'Feature',geometry:route.geometry}:{type:'FeatureCollection',features:[]}});
   const lay={'line-cap':'round','line-join':'round'};
-  map.addLayer({id:'rc',type:'line',source:'route',layout:lay,paint:{'line-color':'#fbd3e3','line-width':13}});
-  map.addLayer({id:'rl',type:'line',source:'route',layout:lay,paint:{'line-color':'#f48fb8','line-width':8}});
+  map.addLayer({id:'rc',type:'line',source:'route',layout:lay,paint:{'line-color':THEMES[theme].rc,'line-width':13}});
+  map.addLayer({id:'rl',type:'line',source:'route',layout:lay,paint:{'line-color':THEMES[theme].rl,'line-width':8}});
 }
 map.on('load',()=>{
-  addRoute();
+  mapReady=true;addRoute();
   navigator.geolocation.watchPosition(onPos,e=>{if(!sim)alert('GPS indisponible : '+e.message)},{enableHighAccuracy:true,maximumAge:1000});
 });
 
@@ -254,7 +262,7 @@ $('theme').textContent=night?'☾':'☀';
 function applyTheme(n){night=n;$('theme').textContent=n?'☾':'☀';map.once('style.load',addRoute);map.setStyle('https://tiles.openfreemap.org/styles/liberty',{diff:false})}
 let autoTheme=true;
 $('theme').onclick=()=>{autoTheme=false;applyTheme(!night)};
-setInterval(()=>{if(!autoTheme)return;const n=isNight(pos?pos[1]:48.85,pos?pos[0]:2.35);if(n!==night)applyTheme(n)},60000);
+setInterval(()=>{if(!autoTheme||theme!=='gta6')return;const n=isNight(pos?pos[1]:48.85,pos?pos[0]:2.35);if(n!==night)applyTheme(n)},60000);
 $('simb').onclick=()=>{sim=!sim;tog('simb',sim);if(sim)alert('Simulation : touche la carte pour te placer, choisis une destination, et la voiture avance toute seule.')};
 map.on('click',e=>{if(Date.now()-lpAt<2000)return;if(sim&&!nav)onPos({sim:1,coords:{longitude:e.lngLat.lng,latitude:e.lngLat.lat,heading:heading,speed:0}})});
 setInterval(()=>{
@@ -359,6 +367,53 @@ $('vrate').onchange=()=>{rate=+$('vrate').value;LS.set('rate',rate);testVoice()}
 $('vtest').onclick=testVoice;
 $('voxb').onclick=()=>{fillVoices();$('vox').classList.toggle('show')};
 $('vx').onclick=()=>$('vox').classList.remove('show');
+
+const THEMES={
+  gta6:{name:'GTA 6',land:'#252d4a',water:'#1b2a5c',park:'#2b4f45',bld:'#7280bc',road:'#58639a',casing:'#2f3860',txt:'#e8ebff',halo:'#1b2038',rc:'#fbd3e3',rl:'#f48fb8'},
+  gta5:{name:'GTA 5',land:'#bdbab0',water:'#7fb2d3',park:'#9fbf8a',bld:'#d6d2c6',road:'#f4f2ec',casing:'#a3a095',txt:'#2b2b2b',halo:'#ffffff',rc:'#ffffff',rl:'#b042d6'},
+  gta4:{name:'GTA IV',land:'#5d6770',water:'#3f5368',park:'#566a5c',bld:'#8b949c',road:'#9aa3ab',casing:'#454d54',txt:'#e8eef2',halo:'#2b3238',rc:'#ffffff',rl:'#e8504a'},
+  sa:{name:'San Andreas',land:'#d0b27a',water:'#4d7ea8',park:'#8fa860',bld:'#a77f55',road:'#efe0bf',casing:'#8a6a3f',txt:'#3a2a14',halo:'#f4e6c3',rc:'#ffe9a8',rl:'#d62f2f'},
+  vc:{name:'Vice City',land:'#2a1745',water:'#0f3b66',park:'#1d5a5a',bld:'#c04e9a',road:'#3cc8d6',casing:'#1b1030',txt:'#ffe6f7',halo:'#2a1745',rc:'#ff4fa3',rl:'#ffe35a'},
+  gta3:{name:'GTA III',land:'#6b7060',water:'#4b6a7a',park:'#5d7a52',bld:'#8e8e84',road:'#b8b9ae',casing:'#4a4d44',txt:'#f0f0e0',halo:'#3a3d34',rc:'#3a3d34',rl:'#f2d23c'}
+};
+let theme=LS.get('theme','gta6');if(!THEMES[theme])theme='gta6';
+let mapReady=false;
+Object.assign(THEMES,{
+  gta3:{name:'GTA III',land:'#e39a3b',water:'#6f8fb5',park:'#d28f33',bld:'#c97f2a',road:'#a6a9b2',casing:'#6d7078',txt:'#2a1a08',halo:'#f1c27a',rc:'#000000',rl:'#ffffff'},
+  vc:{name:'Vice City',land:'#d9d9d9',water:'#6fb7ee',park:'#2f8d4f',bld:'#f2f2f2',road:'#111111',casing:'#2a2a2a',txt:'#111111',halo:'#ffffff',rc:'#ffffff',rl:'#ff5fb8'},
+  sa:{name:'San Andreas',land:'#d7d7d7',water:'#6aa0d0',park:'#3f8f46',bld:'#f4f4f4',road:'#1b1b1b',casing:'#000000',txt:'#111111',halo:'#ffffff',rc:'#ffffff',rl:'#d62f2f'},
+  gta4:{name:'GTA IV',land:'#5a616e',water:'#3a4a63',park:'#4f6a57',bld:'#7b8392',road:'#b8bfca',casing:'#4a505c',txt:'#eef1f5',halo:'#2d323b',rc:'#ffffff',rl:'#d83a3a'},
+  gta5:{name:'GTA 5',land:'#30343b',water:'#1f3a5c',park:'#3f4a30',bld:'#4a505a',road:'#14171c',casing:'#0a0b0d',txt:'#e7e9ee',halo:'#14171c',rc:'#ffffff',rl:'#d65cf0'},
+  gta6:{name:'GTA 6',land:'#c4b7b3',water:'#9db3d0',park:'#aab8a0',bld:'#9aa3bc',road:'#a89c9a',casing:'#8a7e7c',txt:'#4a3f46',halo:'#f1e8e6',rc:'#ffd0e8',rl:'#ff69b4'}
+});
+function paint(P){
+  map.getStyle().layers.forEach(l=>{
+    const id=l.id,t=l.type;
+    try{
+      if(t==='background')map.setPaintProperty(id,'background-color',P.land);
+      else if(t==='fill')map.setPaintProperty(id,'fill-color',/water/.test(id)?P.water:/park|wood|grass|forest|landcover/.test(id)?P.park:P.land);
+      else if(t==='fill-extrusion')map.setPaintProperty(id,'fill-extrusion-color',P.bld);
+      else if(t==='line')map.setPaintProperty(id,'line-color',/water/.test(id)?P.water:/casing|outline/.test(id)?P.casing:P.road);
+      else if(t==='symbol'){map.setPaintProperty(id,'text-color',P.txt);map.setPaintProperty(id,'text-halo-color',P.halo)}
+    }catch(e){}
+  });
+}
+const grid=$('tgrid');
+Object.entries(THEMES).forEach(([k,P])=>{
+  const b=document.createElement('button');
+  b.textContent=P.name;
+  b.style.background='linear-gradient(135deg,'+P.land+' 40%,'+P.road+')';
+  if(k===theme)b.className='sel';
+  b.onclick=()=>{
+    const old=theme;theme=k;LS.set('theme',k);
+    grid.querySelectorAll('button').forEach(x=>x.classList.remove('sel'));b.classList.add('sel');
+    $('themes').classList.remove('show');
+    if(old!==k&&mapReady){map.once('style.load',addRoute);map.setStyle('https://tiles.openfreemap.org/styles/liberty',{diff:false})}
+  };
+  grid.append(b);
+});
+$('themes').classList.add('show');
+$('themeb').onclick=()=>$('themes').classList.add('show');
 
 let disp=null,from=null,tgt=null,t0=0,lastT=0,dur=1000,dBr=0,dZ=17.8;
 function frame(now){
