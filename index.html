@@ -44,6 +44,7 @@ body.nav #street{bottom:calc(env(safe-area-inset-bottom,0px) + 94px)}
 #tgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;width:100%;max-width:420px}
 #tgrid button{height:92px;border-radius:14px;color:#fff;font-size:18px;text-shadow:0 1px 5px #000;border:3px solid transparent}
 #tgrid button.sel{border-color:#fff}
+#nb{display:none;position:fixed;z-index:3;width:28px;height:28px;border-radius:50%;background:#000;color:#fff;font:700 15px/28px system-ui;text-align:center;border:2px solid #fff;transform:translate(-50%,-50%)}
 #tools{position:fixed;right:10px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:10px}
 #tools button{width:44px;height:44px;padding:0;border-radius:50%;background:rgba(74,70,96,.94);color:#fff;font-size:20px}
 #tools button.on{background:#f48fb8;color:#2a1a30}
@@ -63,6 +64,7 @@ body.nav #street{bottom:calc(env(safe-area-inset-bottom,0px) + 94px)}
 <div id="tools"><button id="mute">🔊</button><button id="rec">◎</button><button id="theme">☾</button><button id="simb">🧪</button><button id="voxb">🗣</button><button id="themeb">🎨</button></div>
 <div id="themes"><h2>Choisis ta carte</h2><p>Des styles inspirés des jeux</p><div id="tgrid"></div></div>
 <div id="vox" class="card"><select id="vsel"></select><select id="vstyle"><option value="">Normal</option><option value="quebec">Québécois 🍁</option><option value="us">Américain 🤠</option><option value="mars">Marseillais</option></select><select id="vrate"><option value="0.9">Lent</option><option value="1">Normal</option><option value="1.15">Rapide</option></select><button id="vtest">Tester</button><button id="vx">✕</button></div>
+<div id="nb">N</div>
 <div id="street"></div>
 <div id="sug"></div>
 <div id="top" class="card"><div id="ico">↑</div><div><b id="dist"></b><span id="road"></span></div></div>
@@ -115,7 +117,7 @@ function addRoute(){
 }
 map.on('load',()=>{
   mapReady=true;addRoute();
-  navigator.geolocation.watchPosition(onPos,e=>{if(!sim)alert('GPS indisponible : '+e.message)},{enableHighAccuracy:true,maximumAge:1000});
+  navigator.geolocation.watchPosition(onPos,e=>{if(!sim)alert(e.code===1?'Localisation refusée pour ce site. Sur iPhone : Réglages > Confidentialité et sécurité > Service de localisation > Sites web de Safari > Lorsque l’app est active. Puis dans Safari : aA > Réglages du site web > Position > Autoriser, et recharge la page.':'GPS indisponible : '+e.message)},{enableHighAccuracy:true,maximumAge:1000});
 });
 
 function onPos(p){
@@ -391,12 +393,39 @@ function paint(P){
     const id=l.id,t=l.type;
     try{
       if(t==='background')map.setPaintProperty(id,'background-color',P.land);
-      else if(t==='fill')map.setPaintProperty(id,'fill-color',/water/.test(id)?P.water:/park|wood|grass|forest|landcover/.test(id)?P.park:P.land);
-      else if(t==='fill-extrusion')map.setPaintProperty(id,'fill-extrusion-color',P.bld);
+      else if(t==='fill')map.setPaintProperty(id,'fill-color',/water/.test(id)?P.water:/park|wood|grass|forest|landcover/.test(id)?P.park:/building/.test(id)&&P.flat?P.bld:P.land);
+      else if(t==='fill-extrusion'){map.setPaintProperty(id,'fill-extrusion-color',P.bld);map.setLayoutProperty(id,'visibility',P.flat?'none':'visible')}
       else if(t==='line')map.setPaintProperty(id,'line-color',/water/.test(id)?P.water:/casing|outline/.test(id)?P.casing:P.road);
       else if(t==='symbol'){map.setPaintProperty(id,'text-color',P.txt);map.setPaintProperty(id,'text-halo-color',P.halo)}
     }catch(e){}
   });
+}
+Object.assign(THEMES,{
+  gta3:{name:'GTA III',flat:true,pitch:0,frame:'circle',ring:'#000000',land:'#e8a23a',water:'#5f86b5',park:'#e8a23a',bld:'#e8a23a',road:'#8e96a8',casing:'#7c8497',txt:'#000000',halo:'#f1c27a',rc:'#000000',rl:'#ffffff'},
+  vc:{name:'Vice City',flat:true,pitch:0,frame:'circle',ring:'#ff9ae6',land:'#c9ccd0',water:'#5db6f2',park:'#1e8a47',bld:'#f4f4f4',road:'#000000',casing:'#3a3a3a',txt:'#111111',halo:'#ffffff',rc:'#ffffff',rl:'#ff5fb8'},
+  sa:{name:'San Andreas',flat:true,pitch:0,frame:'circle',ring:'#000000',land:'#e6e6e6',water:'#4aa3df',park:'#3c8f3f',bld:'#f7f7f7',road:'#050505',casing:'#000000',txt:'#111111',halo:'#ffffff',rc:'#ffffff',rl:'#d62f2f'},
+  gta4:{name:'GTA IV',flat:true,pitch:0,frame:'circle',ring:'#3a7d44',land:'#434b59',water:'#2e3b52',park:'#46604f',bld:'#5b6475',road:'#b6bdca',casing:'#8e96a5',txt:'#eef1f5',halo:'#2d323b',rc:'#ffffff',rl:'#d83a3a'},
+  gta5:{name:'GTA 5',flat:true,pitch:0,frame:'rect',ring:'#0f1114',land:'#3a3f47',water:'#1d3550',park:'#3f4b33',bld:'#444a53',road:'#0e1013',casing:'#1a1d22',txt:'#e7e9ee',halo:'#14171c',rc:'#ffffff',rl:'#d65cf0'}
+});
+Object.assign(THEMES.gta3,{ring:'#070608',land:'#c88b39',water:'#5f86b5',park:'#b6813b',bld:'#b6813b',road:'#44474a',casing:'#3b393f',txt:'#070608',halo:'#c88b39',rc:'#070608',rl:'#ffffff'});
+Object.assign(THEMES.vc,{ring:'#e789f7',land:'#deded8',water:'#65b5ec',park:'#117a4e',bld:'#f7fdf2',road:'#011109',casing:'#05120d',txt:'#05120d',halo:'#f7fdf2',rc:'#ffffff',rl:'#ff6ec7'});
+Object.assign(THEMES.sa,{ring:'#000102',land:'#d7d7d7',water:'#5b8fc2',park:'#4d743a',bld:'#fbfdfb',road:'#000102',casing:'#000102',txt:'#000102',halo:'#fbfdfb',rc:'#ffffff',rl:'#e03a3a'});
+Object.assign(THEMES.gta4,{ring:'#3f7645',land:'#24272c',water:'#2a3440',park:'#4c5a55',bld:'#454c4f',road:'#929398',casing:'#64696f',txt:'#e9eaee',halo:'#24272c',rc:'#ffffff',rl:'#d6302f'});
+Object.assign(THEMES.gta5,{ring:'#13171b',land:'#454a52',water:'#333a41',park:'#504d3c',bld:'#3f444b',road:'#14181b',casing:'#101316',txt:'#d9dbe0',halo:'#14181b',rc:'#ffffff',rl:'#c55cf0'});
+Object.assign(THEMES.gta6,{flat:false,pitch:62,frame:'',land:'#aca2a1',water:'#9aa9c0',park:'#a7a79f',bld:'#8a909c',road:'#939191',casing:'#8e8d92',txt:'#5a5058',halo:'#e6dedd',rc:'#ffd9ec',rl:'#f374b9'});
+let fr=null;
+function applyFrame(){
+  const P=THEMES[theme],m=$('map'),w=innerWidth,h=innerHeight;
+  fr=null;$('nb').style.display='none';
+  document.body.style.background=P.frame?'#2b2e35':'#141a30';
+  if(P.frame==='circle'){
+    const s=Math.round(Math.min(w*0.94,h*0.6));
+    m.style.cssText='inset:auto;left:'+(w-s)/2+'px;top:'+(h-s)/2+'px;width:'+s+'px;height:'+s+'px;border-radius:50%;border:8px solid '+P.ring+';overflow:hidden';
+    fr={cx:w/2,cy:h/2,r:s/2-4};$('nb').style.display='block';
+  }else if(P.frame==='rect'){
+    m.style.cssText='inset:auto;left:3%;top:'+h*0.2+'px;width:94%;height:'+h*0.55+'px;border:6px solid '+P.ring+';border-radius:6px;overflow:hidden';
+  }else m.style.cssText='';
+  setTimeout(()=>map.resize(),60);
 }
 const grid=$('tgrid');
 Object.entries(THEMES).forEach(([k,P])=>{
@@ -407,12 +436,13 @@ Object.entries(THEMES).forEach(([k,P])=>{
   b.onclick=()=>{
     const old=theme;theme=k;LS.set('theme',k);
     grid.querySelectorAll('button').forEach(x=>x.classList.remove('sel'));b.classList.add('sel');
-    $('themes').classList.remove('show');
+    $('themes').classList.remove('show');applyFrame();
     if(old!==k&&mapReady){map.once('style.load',addRoute);map.setStyle('https://tiles.openfreemap.org/styles/liberty',{diff:false})}
   };
   grid.append(b);
 });
 $('themes').classList.add('show');
+applyFrame();addEventListener('resize',applyFrame);
 $('themeb').onclick=()=>$('themes').classList.add('show');
 
 let disp=null,from=null,tgt=null,t0=0,lastT=0,dur=1000,dBr=0,dZ=17.8;
@@ -424,7 +454,9 @@ function frame(now){
   dBr=(dBr+(((heading-dBr+540)%360)-180)*0.08+360)%360;
   dZ+=(zoomFor()-dZ)*0.03;
   me.setLngLat(disp).setRotation(dBr);
-  if(follow)map.jumpTo({center:disp,bearing:dBr,pitch:62,zoom:dZ,padding:{top:innerHeight*0.4}});
+  const P=THEMES[theme];
+  if(follow)map.jumpTo({center:disp,bearing:dBr,pitch:P.pitch,zoom:dZ-(P.flat?0.4:0),padding:{top:P.flat?0:innerHeight*0.4}});
+  if(fr&&P.frame==='circle'){const a=-dBr*Math.PI/180;$('nb').style.left=fr.cx+fr.r*Math.sin(a)+'px';$('nb').style.top=fr.cy-fr.r*Math.cos(a)+'px'}
 }
 requestAnimationFrame(frame);
 
