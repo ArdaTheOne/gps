@@ -423,7 +423,7 @@ Object.assign(THEMES.gta5,{ring:'#13171b',land:'#454a52',water:'#333a41',park:'#
 Object.assign(THEMES.gta6,{flat:false,pitch:62,frame:'',land:'#aca2a1',water:'#9aa9c0',park:'#a7a79f',bld:'#8a909c',road:'#939191',casing:'#8e8d92',txt:'#5a5058',halo:'#e6dedd',rc:'#ffd9ec',rl:'#f374b9'});
 Object.values(THEMES).forEach(P=>P.frame='');
 Object.assign(THEMES.gta6,{rcw:0,rw:16});
-Object.assign(THEMES.gta5,{rcw:16,rw:10});
+Object.values(THEMES).forEach(P=>{P.rcw=0;if(P.flat)P.rw=10});
 const POI={fast_food:'🍔',restaurant:'🍴',cafe:'☕',bar:'🍺',fuel:'⛽',hospital:'🏥',pharmacy:'💊',supermarket:'🛒',shop:'🛍️',bank:'🏦',parking:'🅿️',lodging:'🛏️',school:'🎓'};
 function poiIcons(){
   const ls=map.getStyle().layers,pl=ls.find(x=>x['source-layer']==='poi');
