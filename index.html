@@ -112,8 +112,9 @@ function addRoute(){
   if(theme!=='gta6')paint(THEMES[theme]);else if(night)nightStyle();else paint(THEMES.gta6);
   map.addSource('route',{type:'geojson',data:route?{type:'Feature',geometry:route.geometry}:{type:'FeatureCollection',features:[]}});
   const lay={'line-cap':'round','line-join':'round'};
-  map.addLayer({id:'rc',type:'line',source:'route',layout:lay,paint:{'line-color':THEMES[theme].rc,'line-width':13}});
-  map.addLayer({id:'rl',type:'line',source:'route',layout:lay,paint:{'line-color':THEMES[theme].rl,'line-width':8}});
+  map.addLayer({id:'rc',type:'line',source:'route',layout:lay,paint:{'line-color':THEMES[theme].rc,'line-width':THEMES[theme].rcw??13}});
+  map.addLayer({id:'rl',type:'line',source:'route',layout:lay,paint:{'line-color':THEMES[theme].rl,'line-width':THEMES[theme].rw??8}});
+  poiIcons();
 }
 map.on('load',()=>{
   mapReady=true;addRoute();
@@ -395,7 +396,14 @@ function paint(P){
       if(t==='background')map.setPaintProperty(id,'background-color',P.land);
       else if(t==='fill')map.setPaintProperty(id,'fill-color',/water/.test(id)?P.water:/park|wood|grass|forest|landcover/.test(id)?P.park:/building/.test(id)&&P.flat?P.bld:P.land);
       else if(t==='fill-extrusion'){map.setPaintProperty(id,'fill-extrusion-color',P.bld);map.setLayoutProperty(id,'visibility',P.flat?'none':'visible')}
-      else if(t==='line')map.setPaintProperty(id,'line-color',/water/.test(id)?P.water:/casing|outline/.test(id)?P.casing:P.road);
+      else if(t==='line'){
+        const cas=/casing|outline/.test(id),rd=l['source-layer']==='transportation'&&!/water|rail|path|ped|track|cable|ferry|steps/.test(id);
+        map.setPaintProperty(id,'line-color',/water/.test(id)?P.water:cas?P.casing:P.road);
+        if(rd&&P.flat){
+          const big=/motorway|trunk|primary/.test(id),k=cas?1.25:1;
+          map.setPaintProperty(id,'line-width',['interpolate',['exponential',1.4],['zoom'],10,(big?2:1)*k,14,(big?12:7)*k,18,(big?60:34)*k]);
+        }
+      }
       else if(t==='symbol'){map.setPaintProperty(id,'text-color',P.txt);map.setPaintProperty(id,'text-halo-color',P.halo)}
     }catch(e){}
   });
@@ -413,9 +421,29 @@ Object.assign(THEMES.sa,{ring:'#000102',land:'#d7d7d7',water:'#5b8fc2',park:'#4d
 Object.assign(THEMES.gta4,{ring:'#3f7645',land:'#24272c',water:'#2a3440',park:'#4c5a55',bld:'#454c4f',road:'#929398',casing:'#64696f',txt:'#e9eaee',halo:'#24272c',rc:'#ffffff',rl:'#d6302f'});
 Object.assign(THEMES.gta5,{ring:'#13171b',land:'#454a52',water:'#333a41',park:'#504d3c',bld:'#3f444b',road:'#14181b',casing:'#101316',txt:'#d9dbe0',halo:'#14181b',rc:'#ffffff',rl:'#c55cf0'});
 Object.assign(THEMES.gta6,{flat:false,pitch:62,frame:'',land:'#aca2a1',water:'#9aa9c0',park:'#a7a79f',bld:'#8a909c',road:'#939191',casing:'#8e8d92',txt:'#5a5058',halo:'#e6dedd',rc:'#ffd9ec',rl:'#f374b9'});
+Object.values(THEMES).forEach(P=>P.frame='');
+Object.assign(THEMES.gta6,{rcw:0,rw:16});
+Object.assign(THEMES.gta5,{rcw:16,rw:10});
+const POI={fast_food:'🍔',restaurant:'🍴',cafe:'☕',bar:'🍺',fuel:'⛽',hospital:'🏥',pharmacy:'💊',supermarket:'🛒',shop:'🛍️',bank:'🏦',parking:'🅿️',lodging:'🛏️',school:'🎓'};
+function poiIcons(){
+  const ls=map.getStyle().layers,pl=ls.find(x=>x['source-layer']==='poi');
+  if(!pl)return;
+  ls.forEach(x=>{if(x['source-layer']==='poi'&&x.type==='symbol')map.setLayoutProperty(x.id,'visibility','none')});
+  for(const k in POI){
+    if(map.hasImage('ic-'+k))continue;
+    const c=document.createElement('canvas');c.width=c.height=64;
+    const x=c.getContext('2d');
+    x.fillStyle='#fff';x.beginPath();x.arc(32,32,29,0,7);x.fill();
+    x.lineWidth=4;x.strokeStyle='#000';x.stroke();
+    x.font='32px serif';x.textAlign='center';x.textBaseline='middle';x.fillText(POI[k],32,35);
+    map.addImage('ic-'+k,x.getImageData(0,0,64,64),{pixelRatio:2});
+  }
+  map.addLayer({id:'poi-ic',type:'symbol',source:pl.source,'source-layer':'poi',minzoom:15,filter:['in',['get','class'],['literal',Object.keys(POI)]],layout:{'icon-image':['concat','ic-',['get','class']],'icon-size':0.8}},'rc');
+}
 let fr=null;
 function applyFrame(){
   const P=THEMES[theme],m=$('map'),w=innerWidth,h=innerHeight;
+  arrow.innerHTML=theme==='gta6'?'<svg viewBox="0 0 44 44" width="46" height="46"><circle cx="22" cy="22" r="20" fill="#000"/><polygon points="22,9 32,33 22,27 12,33" fill="#fff"/></svg>':'<svg viewBox="0 0 40 40" width="44" height="44"><polygon points="20,3 35,35 20,27 5,35" fill="#fff" stroke="#000" stroke-width="3" stroke-linejoin="round"/></svg>';
   fr=null;$('nb').style.display='none';
   document.body.style.background=P.frame?'#2b2e35':'#141a30';
   if(P.frame==='circle'){
