@@ -35,6 +35,8 @@ button{font-size:16px;font-weight:600;border:0;border-radius:10px;padding:10px 1
 #vox select{min-width:0;font-size:16px;padding:10px;border:0;border-radius:10px;background:#1b2038;color:#fff}
 #vsel{flex:1 1 100%}
 #vrate,#vstyle{flex:1}
+#street{display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 24px);max-width:80%;padding:6px 14px;border-radius:14px;background:rgba(74,70,96,.94);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.nav #street{bottom:calc(env(safe-area-inset-bottom,0px) + 94px)}
 #tools{position:fixed;right:10px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:10px}
 #tools button{width:44px;height:44px;padding:0;border-radius:50%;background:rgba(74,70,96,.94);color:#fff;font-size:20px}
 #tools button.on{background:#f48fb8;color:#2a1a30}
@@ -53,6 +55,7 @@ button{font-size:16px;font-weight:600;border:0;border-radius:10px;padding:10px 1
 <div id="bar" class="card"><input id="q" placeholder="Où va-t-on ?" enterkeyhint="go"><button id="go">Go</button></div>
 <div id="tools"><button id="mute">🔊</button><button id="rec">◎</button><button id="theme">☾</button><button id="simb">🧪</button><button id="voxb">🗣</button></div>
 <div id="vox" class="card"><select id="vsel"></select><select id="vstyle"><option value="">Normal</option><option value="quebec">Québécois 🍁</option><option value="us">Américain 🤠</option><option value="mars">Marseillais</option></select><select id="vrate"><option value="0.9">Lent</option><option value="1">Normal</option><option value="1.15">Rapide</option></select><button id="vtest">Tester</button><button id="vx">✕</button></div>
+<div id="street"></div>
 <div id="sug"></div>
 <div id="top" class="card"><div id="ico">↑</div><div><b id="dist"></b><span id="road"></span></div></div>
 <div id="bot" class="card"><div><b id="eta"></b><span id="rest"></span></div><div id="lim"></div><div id="spd">0</div><button id="stop">✕</button></div>
@@ -87,7 +90,14 @@ function nightStyle(){
   });
 }
 
-let night=(()=>{const h=new Date().getHours();return h>=18||h<8})();
+function isNight(lat=48.85,lon=2.35){
+  const d=new Date(),n=Math.floor((d-Date.UTC(d.getUTCFullYear(),0,0))/864e5),g=2*Math.PI/365*(n-1);
+  const eot=229.18*(0.000075+0.001868*Math.cos(g)-0.032077*Math.sin(g)-0.014615*Math.cos(2*g)-0.040849*Math.sin(2*g));
+  const dc=0.006918-0.399912*Math.cos(g)+0.070257*Math.sin(g)-0.006758*Math.cos(2*g)+0.000907*Math.sin(2*g)-0.002697*Math.cos(3*g)+0.00148*Math.sin(3*g);
+  const la=lat*R,solar=d.getUTCHours()*60+d.getUTCMinutes()+4*lon+eot,h=(solar/4-180)*R;
+  return Math.asin(Math.sin(la)*Math.sin(dc)+Math.cos(la)*Math.cos(dc)*Math.cos(h))/R<-1;
+}
+let night=isNight();
 function addRoute(){
   if(night)nightStyle();
   map.addSource('route',{type:'geojson',data:route?{type:'Feature',geometry:route.geometry}:{type:'FeatureCollection',features:[]}});
@@ -109,8 +119,12 @@ function onPos(p){
   kmh=Math.round((c.speed||0)*3.6);
   $('spd').textContent=kmh;
   if(nav){getLimit();showLim()}
-  me.setLngLat(n).setRotation(heading).addTo(map);
-  if(follow)cam();
+  showStreet();resumeTrip();
+  const nw=performance.now();
+  if(!disp){me.setLngLat(n).addTo(map);dBr=heading}
+  dur=lastT?Math.min(2000,Math.max(400,nw-lastT)):1000;lastT=nw;
+  from=(disp&&hav(disp,n)<150)?disp:n;tgt=n;t0=nw;
+
   if(nav)update();
 }
 
@@ -150,7 +164,7 @@ function update(){
 }
 
 function stop(){
-  nav=false;route=null;pin.remove();
+  nav=false;route=null;pin.remove();LS.set('trip',null);
   document.body.classList.remove('nav');
   map.getSource('route').setData({type:'FeatureCollection',features:[]});
 }
@@ -183,9 +197,10 @@ async function search(q){
 function pick(s){
   if(setting){favs[setting]={name:s.name,c:s.c};LS.set('favs',favs);setting=null;$('q').placeholder='Où va-t-on ?';$('q').value='';$('sug').innerHTML='';$('q').blur();return}
   if(!pos)return alert('Position GPS pas encore trouvée, autorise la localisation.');
-  recents=[{name:s.name,c:s.c},...recents.filter(r=>r.name!==s.name)].slice(0,5);LS.set('recents',recents);
+  recents=[{name:s.name,c:s.c},...recents.filter(r=>r.name!==s.name)].slice(0,5);LS.set('recents',recents);LS.set('trip',{name:s.name,c:s.c});
   try{speechSynthesis.speak(new SpeechSynthesisUtterance(''))}catch(e){}
   try{navigator.wakeLock.request('screen')}catch(e){}
+  try{beep.c=beep.c||new(window.AudioContext||window.webkitAudioContext)();beep.c.resume()}catch(e){}
   $('q').value=s.name;$('q').blur();$('sug').innerHTML='';
   dest=s.c;plan();
 }
@@ -230,12 +245,16 @@ $('q').onblur=()=>{if(!$('q').value&&setting){setting=null;$('q').placeholder='O
 
 let sim=false,simI=0,pos0=null,follow=true,mute=false;
 const tog=(id,on)=>$(id).classList.toggle('on',on);
-function cam(){if(pos)map.easeTo({center:pos,bearing:heading,pitch:62,zoom:17.5,padding:{top:innerHeight*0.4},duration:900,easing:t=>t})}
+const zoomFor=()=>kmh>90?15.8:kmh>60?16.5:kmh>30?17.2:17.8;
+function cam(){if(pos)map.easeTo({center:pos,bearing:heading,pitch:62,zoom:zoomFor(),padding:{top:innerHeight*0.4},duration:900,easing:t=>t})}
 map.on('dragstart',()=>{follow=false;tog('rec',true)});
-$('rec').onclick=()=>{follow=true;tog('rec',false);cam()};
+$('rec').onclick=()=>{follow=true;tog('rec',false)};
 $('mute').onclick=()=>{mute=!mute;$('mute').textContent=mute?'🔇':'🔊';if(mute)try{speechSynthesis.cancel()}catch(e){}};
 $('theme').textContent=night?'☾':'☀';
-$('theme').onclick=()=>{night=!night;$('theme').textContent=night?'☾':'☀';map.once('style.load',addRoute);map.setStyle('https://tiles.openfreemap.org/styles/liberty',{diff:false})};
+function applyTheme(n){night=n;$('theme').textContent=n?'☾':'☀';map.once('style.load',addRoute);map.setStyle('https://tiles.openfreemap.org/styles/liberty',{diff:false})}
+let autoTheme=true;
+$('theme').onclick=()=>{autoTheme=false;applyTheme(!night)};
+setInterval(()=>{if(!autoTheme)return;const n=isNight(pos?pos[1]:48.85,pos?pos[0]:2.35);if(n!==night)applyTheme(n)},60000);
 $('simb').onclick=()=>{sim=!sim;tog('simb',sim);if(sim)alert('Simulation : touche la carte pour te placer, choisis une destination, et la voiture avance toute seule.')};
 map.on('click',e=>{if(Date.now()-lpAt<2000)return;if(sim&&!nav)onPos({sim:1,coords:{longitude:e.lngLat.lng,latitude:e.lngLat.lat,heading:heading,speed:0}})});
 setInterval(()=>{
@@ -268,10 +287,41 @@ const FUN={
   us:{left:['Tourne à gauche, my G!','À gauche, brother!','Prends à gauche, bro, easy!'],right:['Tourne à droite, my G!','À droite, brother!','Prends à droite, bro, easy!'],straight:['Continue tout droit, brother!','Tout droit, my G, tu gères!'],uturn:['Fais demi-tour, my G!','Demi-tour, bro, no stress!'],round:'Au rond-point, prends la {o}, my G!',arrive:['Tu es arrivé, my G, on l\'a fait!','Destination atteinte, brother!']},
   mars:{left:['Té, tourne à gauche, mon gâté!','À gauche, peuchère, t\'es le S!','Tourne à gauche, mon gâté, tranquille!'],right:['Té, tourne à droite, mon gâté!','À droite, peuchère, t\'es le S!','Tourne à droite, mon gâté, tranquille!'],straight:['Continue tout droit, mon gâté, ça va le faire!','Tout droit dans la tchop, peuchère!','Tout droit, t\'es le S, fada!'],uturn:['Fais demi-tour, mon gâté, tu t\'es trompé!','Demi-tour, peuchère, c\'est pas grave!'],round:'Au rond-point, prends la {o}, mon gâté!',arrive:['Direction l\'Intercontinental, mon gâté, tu es arrivé!','Voilà, tu es arrivé, t\'es le S, té!']}
 };
+Object.assign(FUN,{
+  quebec:{
+    left:['Vire à gauche, calisse!','À gauche, tabarnak!','Prends à gauche, ostie, c\'est pas compliqué!','Tourne à gauche, mon homme, tsé!','Là, à gauche, ostie!'],
+    right:['Vire à drouette, calisse!','À drouette, tabarnak!','Prends à drouette, ostie, c\'est pas compliqué!','Tourne à drouette, mon homme, tsé!','Là, à drouette, ostie!'],
+    straight:['Continue tout drette, calisse!','Tout drette, mon homme, tabarnak!','Lâche pas, tout drette, ostie!','Reste sur la route, tabarnak, tout drette!'],
+    uturn:['Fais un U-turn, ostie de fou!','U-turn, mon homme, tabarnak!','Revire de bord, calisse!'],
+    round:['Dans le rond-point, prends la {o}, tabarnak!','Rond-point, mon homme, prends la {o}, calisse!','Au rond-point, la {o}, ostie, lâche pas!'],
+    arrive:['T\'es rendu, enfin, tabarnak!','T\'es rendu, mon homme, pis c\'est correct!','Ça y est, t\'es rendu, calisse!']
+  },
+  us:{
+    left:['Tourne à gauche, my G!','À gauche, brother!','Prends à gauche, bro, easy!','Go à gauche, big dawg!','À gauche, fam, no cap!','Tourne à gauche, homie, let\'s go!'],
+    right:['Tourne à droite, my G!','À droite, brother!','Prends à droite, bro, easy!','Go à droite, big dawg!','À droite, fam, no cap!','Tourne à droite, homie, let\'s go!'],
+    straight:['Continue tout droit, brother!','Tout droit, my G, tu gères!','Straight, tout droit, big dawg!','Tout droit, fam, we outside!'],
+    uturn:['Fais demi-tour, my G!','Demi-tour, bro, no stress!','U-turn, big dawg, demi-tour!'],
+    round:['Au rond-point, prends la {o}, my G!','Rond-point, bro, prends la {o}, easy!','Rond-point, fam, la {o}, let\'s go!'],
+    arrive:['Tu es arrivé, my G, on l\'a fait!','Destination atteinte, brother!','On est arrivés, big dawg, let\'s go!']
+  },
+  mars:{
+    left:['Té, tourne à gaucheu, mon gâté!','À gaucheu, peuchère, t\'y es le S!','Maintenang, tourne à gaucheu, mon gâté!','Oh fada, à gaucheu, tranquille!','Tourne à gaucheu, bonne mèreu!'],
+    right:['Té, tourne à droiteu, mon gâté!','À droiteu, peuchère, t\'y es le S!','Maintenang, tourne à droiteu, mon gâté!','Oh fada, à droiteu, tranquille!','Tourne à droiteu, bonne mèreu!'],
+    straight:['Continue tout droit, mon gâté, ça va le faire!','Tout droit dans la tchop, peuchère!','Tout droit, t\'y es le S, fada!','Maintenang, tout droit, té!','Tout droit, c\'est du paing béni, mon gâté!'],
+    uturn:['Fais demi-tour, mon gâté, tu t\'es trompé!','Demi-tour, peuchère, c\'est pas grave!','Maintenang, demi-tour, fada, t\'y es perdu!'],
+    round:['Au rond-pointeu, prends la {o}, mon gâté!','Rond-pointeu, peuchère, prends la {o}!','Maintenang, rond-pointeu, la {o}, té!'],
+    arrive:['Direction l\'Intercontinental, mon gâté, t\'y es arrivé!','Voilà, t\'y es arrivé, t\'y es le S, té!','T\'y es arrivé, peuchère, bonne mèreu!']
+  }
+});
 let vstyle=LS.get('style','');
 const EN={left:'Turn left',right:'Turn right','slight left':'Bear left','slight right':'Bear right','sharp left':'Sharp left','sharp right':'Sharp right',straight:'Continue straight',uturn:'Make a U-turn'};
 const txtEn=m=>m.type==='arrive'?'You arrive':rb(m)?'Take the roundabout':(EN[m.modifier]||'Continue');
-const lead=d=>'Dans '+fmt(d).replace(' m',' mètres').replace(' km',' kilomètres')+', ';
+const LEAD={quebec:['Dans','Aweille, dans','Là, dans'],us:['Dans','Yo, dans'],mars:['Dans','Oh fada, dans','Té, dans']};
+const lead=d=>{
+  const L=LEAD[vstyle];
+  const s=(L?pick1(L):'Dans')+' '+fmt(d).replace(' m',' mètres').replace(' km',' kilomètres')+', ';
+  return vstyle==='mars'?s.replace('mètres','mètreu'):s;
+};
 const pick1=a=>a[Math.floor(Math.random()*a.length)];
 function fun(m,t){
   const F=FUN[vstyle];if(!F)return t;
@@ -279,7 +329,7 @@ function fun(m,t){
   if(rb(m)){
     const e=m.exit;
     const o=e?e+(e===1?'re':'e')+' sortie':'bonne sortie';
-    return F.round.replace('{o}',o);
+    return (Array.isArray(F.round)?pick1(F.round):F.round).replace('{o}',o);
   }
   const md=m.modifier||'';
   return pick1(F[/left/.test(md)?'left':/right/.test(md)?'right':md==='uturn'?'uturn':'straight']);
@@ -297,18 +347,56 @@ let voiceURI=LS.get('voice',''),rate=LS.get('rate',1);
 function fillVoices(){
   const vs=speechSynthesis.getVoices().slice().sort((a,b)=>(b.lang.startsWith('fr')-a.lang.startsWith('fr'))||a.lang.localeCompare(b.lang)||a.name.localeCompare(b.name));
   const s=$('vsel');s.innerHTML='';
-  const d=document.createElement('option');d.value='';d.textContent='Voix par défaut';s.append(d);
+  const d=document.createElement('option');d.value='';d.textContent='Voix par défaut ('+vs.length+' voix trouvées)';s.append(d);
   vs.forEach(v=>{const o=document.createElement('option');o.value=v.voiceURI;o.textContent=v.name+' ('+v.lang+')';s.append(o)});
   s.value=voiceURI;
 }
-try{speechSynthesis.onvoiceschanged=fillVoices;fillVoices()}catch(e){}
+try{speechSynthesis.onvoiceschanged=fillVoices;fillVoices();setTimeout(fillVoices,1000);setTimeout(fillVoices,3000)}catch(e){}
 $('vrate').value=String(rate);
 const testVoice=()=>{const m=mute;mute=false;say(lead(200)+fun({type:'turn',modifier:'right'},'tourne à droite'));mute=m};
 $('vsel').onchange=()=>{voiceURI=$('vsel').value;LS.set('voice',voiceURI);testVoice()};
 $('vrate').onchange=()=>{rate=+$('vrate').value;LS.set('rate',rate);testVoice()};
 $('vtest').onclick=testVoice;
-$('voxb').onclick=()=>$('vox').classList.toggle('show');
+$('voxb').onclick=()=>{fillVoices();$('vox').classList.toggle('show')};
 $('vx').onclick=()=>$('vox').classList.remove('show');
+
+let disp=null,from=null,tgt=null,t0=0,lastT=0,dur=1000,dBr=0,dZ=17.8;
+function frame(now){
+  requestAnimationFrame(frame);
+  if(!tgt)return;
+  const f=Math.min(1,(now-t0)/dur);
+  disp=[from[0]+(tgt[0]-from[0])*f,from[1]+(tgt[1]-from[1])*f];
+  dBr=(dBr+(((heading-dBr+540)%360)-180)*0.08+360)%360;
+  dZ+=(zoomFor()-dZ)*0.03;
+  me.setLngLat(disp).setRotation(dBr);
+  if(follow)map.jumpTo({center:disp,bearing:dBr,pitch:62,zoom:dZ,padding:{top:innerHeight*0.4}});
+}
+requestAnimationFrame(frame);
+
+let beepAt=0,stAt=0,resumed=false;
+function beep(){
+  const a=beep.c;if(!a)return;
+  const o=a.createOscillator(),g=a.createGain();
+  o.frequency.value=880;g.gain.value=.15;o.connect(g);g.connect(a.destination);
+  o.start();o.stop(a.currentTime+.25);
+}
+function showStreet(){
+  if(Date.now()-stAt<2000)return;stAt=Date.now();
+  let n=nav&&steps[idx]?steps[idx].name:'';
+  if(!n&&pos){
+    try{
+      const p=map.project(pos);
+      const f=map.queryRenderedFeatures([[p.x-30,p.y-30],[p.x+30,p.y+30]]).find(x=>x.sourceLayer==='transportation_name'&&x.properties&&x.properties.name);
+      if(f)n=f.properties.name;
+    }catch(e){}
+  }
+  $('street').textContent=n||'';$('street').style.display=n?'block':'none';
+}
+function resumeTrip(){
+  if(resumed||nav)return;resumed=true;
+  const t=LS.get('trip',null);
+  if(t&&confirm('Reprendre le trajet vers '+t.name+' ?')){dest=t.c;plan()}else LS.set('trip',null);
+}
 
 const parseMax=v=>({'FR:urban':50,'FR:rural':80,'FR:motorway':130}[v]||(/^\d+$/.test(v)?+v:0));
 async function getLimit(){
@@ -328,6 +416,7 @@ function showLim(){
   const L=$('lim');
   L.textContent=lim||'';L.style.display=lim?'grid':'none';
   $('spd').classList.toggle('over',!!lim&&kmh>lim+2);
+  if(lim&&kmh>lim+2&&!mute&&Date.now()-beepAt>6000){beepAt=Date.now();beep()}
 }
 </script>
 </body>
